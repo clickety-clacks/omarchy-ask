@@ -2,6 +2,7 @@ import QtQuick
 import "ShortcutPolicy.js" as ShortcutPolicy
 import QtQuick.Controls
 import Quickshell
+import Quickshell.Io
 import qs.Commons
 
 // All of Ask's settings in one ordinary window (Ctrl+,): the agent for new
@@ -24,17 +25,13 @@ FloatingWindow {
   property string agent: "codex"
   property string model: "gpt-6-astra"
   property string reasoningEffort: "low"
-  readonly property var modelChoices: agent === "claude" ? [
-    { label: "Opus 4.8", value: "claude-opus-4-8" },
-    { label: "Opus 5", value: "claude-opus-5" },
-    { label: "Fable 5", value: "claude-fable-5" },
-    { label: "Fable 5.1", value: "claude-fable-5-1" }
-  ] : [
-    { label: "Luna", value: "gpt-5.6-luna" },
-    { label: "Terra", value: "gpt-5.6-terra" },
-    { label: "Sol (GPT-5.6)", value: "gpt-5.6-sol" },
-    { label: "Astra", value: "gpt-6-astra" }
-  ]
+  property var advertisedModels: []
+  property string catalogAgent: ""
+  property string catalogStatus: ""
+  readonly property var modelChoices: [{ label: "System harness settings", value: "" }].concat(advertisedModels)
+  onAgentChanged: if (visible) refreshModels()
+  onModelChoicesChanged: Qt.callLater(root.syncModelIndex)
+  onModelChanged: Qt.callLater(root.syncModelIndex)
   signal agentApplied(string agent, string model, string reasoningEffort)
 
   // Scroll motion and hub
@@ -66,6 +63,7 @@ FloatingWindow {
     hubCommitted = false
     syncModelIndex()
     visible = true
+    refreshModels()
     curve.requestPaint()
     Qt.callLater(function() {
       if (!root.visible) return
@@ -104,7 +102,57 @@ FloatingWindow {
         return
       }
     }
-    modelSelect.currentIndex = 0
+    modelSelect.currentIndex = -1
+  }
+
+  readonly property var bridgeCommand: {
+    var raw = String(Quickshell.env("ASK_BRIDGE_COMMAND") || "").trim()
+    var prefix = []
+    if (raw !== "") {
+      try { prefix = JSON.parse(raw) } catch (error) { prefix = [] }
+    }
+    if (!Array.isArray(prefix) || prefix.length === 0) prefix = ["node"]
+    return prefix.concat([
+      Quickshell.env("HOME") + "/.config/omarchy/plugins/clickety-clacks.ask/bridge/bridge.js"
+    ])
+  }
+
+  function refreshModels() {
+    if (!visible) return
+    advertisedModels = []
+    catalogStatus = agent ? "loading" : ""
+    syncModelIndex()
+    if (!agent || modelCatalog.running) return
+    catalogAgent = agent
+    modelCatalog.running = true
+  }
+
+  Process {
+    id: modelCatalog
+    command: root.bridgeCommand.concat(["--model-catalog", root.catalogAgent])
+    environment: ({
+      HUGINN_INTERNAL: "1",
+      ASK_AGENT: root.catalogAgent,
+      ASK_MODEL: "",
+      ASK_REASONING_EFFORT: "",
+      ASK_PERMISSION_MODE: "permission"
+    })
+    stdout: SplitParser {
+      onRead: function(line) {
+        if (!root.visible || root.catalogAgent !== root.agent) return
+        try {
+          var event = JSON.parse(line)
+          if (event.type !== "model_catalog" || !Array.isArray(event.models)) return
+          root.advertisedModels = event.models
+          root.catalogStatus = event.models.length ? "ready" : "empty"
+        } catch (error) {}
+      }
+    }
+    onExited: {
+      if (!root.visible || !root.agent) return
+      if (root.catalogAgent !== root.agent) Qt.callLater(root.refreshModels)
+      else if (root.catalogStatus === "loading") root.catalogStatus = "failed"
+    }
   }
 
   function chooseAgent(nextAgent) {
@@ -112,7 +160,7 @@ FloatingWindow {
     if (nextAgent === "") {
       agentApplied("", "", "")
     } else {
-      agentApplied(nextAgent, nextAgent === "claude" ? "claude-opus-5" : "gpt-6-astra",
+      agentApplied(nextAgent, "",
         reasoningEffort === "" ? "low" : reasoningEffort)
     }
     Qt.callLater(root.syncModelIndex)
@@ -257,6 +305,14 @@ FloatingWindow {
         font.family: Style.font.family
         font.pixelSize: Style.font.body
         onActivated: root.agentApplied(root.agent, currentValue, root.reasoningEffort)
+      }
+      Caption {
+        text: root.catalogStatus === "loading" ? "Checking which models the harness offers…"
+          : root.catalogStatus === "failed" ? "Could not load models. Check that the harness and its adapter are installed and that you are signed in, then reopen Settings."
+          : root.catalogStatus === "empty" ? "The harness did not advertise model choices."
+          : root.catalogStatus === "ready" && modelSelect.currentIndex === -1 ? "The saved model is no longer offered. Choose an available model or use the harness default."
+          : ""
+        visible: text !== ""
       }
       Label { text: "Thinking" }
       Row {

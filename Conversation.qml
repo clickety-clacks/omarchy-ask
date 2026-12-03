@@ -53,6 +53,7 @@ Item {
   property string statusText: ""
   property int activeReply: -1
   property string activeReplyMessageId: ""
+  property var startupDraft: null
   property string queuedPrompt: ""
   property string pendingPermissionId: ""
   property string pendingPermissionTitle: ""
@@ -337,6 +338,7 @@ Item {
     transcriptImages = ({})
     queuedImages = []
     sessionLost = false
+    startupDraft = null
     queuedPrompt = ""
     clearPermissions()
     statusText = ""
@@ -1402,6 +1404,14 @@ Item {
     }
     var images = imageAttachments.slice()
     if (text === "" && images.length === 0) return
+    if (!bridgeReady) {
+      // Keep text and attachments in the composer until startup accepts the model.
+      startupDraft = { text: prompt.text, images: imageAttachments }
+      waiting = true
+      steeringSupported = false
+      statusText = "Starting agent…"
+      return
+    }
     if (images.length > 0) {
       activeImageDraft = { id: ++imageDraftSequence, text: prompt.text, images: images }
       imageAttachments = []
@@ -1510,7 +1520,12 @@ Item {
         imagePromptSupported = event.imagePromptSupported === true
         permissionMode = event.permissionMode === "yolo" ? "yolo" : "permission"
         statusText = queuedPrompt === "" ? "" : "Thinking…"
-        sendQueuedPrompt()
+        var draft = startupDraft
+        startupDraft = null
+        if (draft) {
+          waiting = false
+          if (draft.text === prompt.text && draft.images === imageAttachments) submit()
+        } else sendQueuedPrompt()
       } else if (event.type === "text") {
         appendReply(String(event.text || ""), String(event.messageId || ""))
         statusText = "Replying…"
@@ -1574,7 +1589,9 @@ Item {
         steeringPending = false
         activeReply = -1
         activeReplyMessageId = ""
+        startupDraft = null
         statusText = String(event.message || "Session lost")
+        Qt.callLater(function() { prompt.forceActiveFocus() })
       }
     } catch (error) {}
   }
@@ -1583,6 +1600,7 @@ Item {
     if (!sessionLost || agent.running) return
     sessionRestartRequested()
     sessionLost = false
+    startupDraft = null
     queuedPrompt = ""
     queuedImages = []
     steeringSupported = false

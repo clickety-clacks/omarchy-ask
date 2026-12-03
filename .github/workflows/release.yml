@@ -56,7 +56,8 @@ jobs:
         run: |
           npm ci --ignore-scripts --prefix bridge
           node --test bridge/harness-policy.test.js bridge/harness-errors.test.js \
-            bridge/image-paste.test.js tests/compositor.test.mjs \
+            bridge/image-paste.test.js bridge/model-catalog.test.js \
+            tests/model-draft.test.cjs tests/compositor.test.mjs \
             tests/shortcut-policy.test.cjs tests/shortcut-platform.test.cjs \
             tests/transport-policy.test.mjs tests/agent-window-resolver.test.mjs
 
