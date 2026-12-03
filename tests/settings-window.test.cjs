@@ -39,7 +39,7 @@ Scope {
       settings.open()
       check(settings.visible, "opens")
       settings.chooseAgent("claude")
-      check(JSON.stringify(root.applied[0]) === JSON.stringify(["claude", "claude-opus-5", "low"]),
+      check(JSON.stringify(root.applied[0]) === JSON.stringify(["claude", "", "low"]),
         "agent choice applies at once: " + JSON.stringify(root.applied))
 
       settings.open()
